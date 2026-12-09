@@ -1,80 +1,132 @@
 #!/usr/bin/env python3
-"""Einfacher Pokerspielsimulator"""
+"""Pokerspielsimulator: zieht zufaellige Haende und zaehlt die Kombinationen."""
 
 import random
-
-FARBEN = ["Herz", "Karo", "Pik", "Kreuz"]
-WERTE = [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]  # 11=Bube ... 14=Ass
-
-# Deck: Liste aus 52 Karten, jede Karte ist ein Tupel (Wert, Farbe)
-DECK = [(wert, farbe) for farbe in FARBEN for wert in WERTE]
+from collections import Counter
 
 
-def ziehe_karten() -> list:
-    return random.sample(DECK, 5)    # 5 verschiedene Karten
+def erstelle_deck(farben: list[str], anzahl_werte: int) -> list[tuple[int, str]]:
+    """Eine Karte ist ein Tupel (wert, farbe). Werte: 0 = "2" ... 12 = "Ass"."""
+    return [(wert, farbe) for farbe in farben for wert in range(anzahl_werte)]
 
 
-def gleiche_werte(hand: list) -> list:
-    """Wie oft kommt jeder Wert vor? z.B. Full House -> [2, 3]"""
-    werte = [karte[0] for karte in hand]
-    return sorted([werte.count(w) for w in set(werte)])
+def ziehe_hand(deck: list[tuple[int, str]], anzahl: int) -> list[tuple[int, str]]:
+    """Zieht ohne Zuruecklegen, also keine Karte doppelt. Das Deck bleibt gleich."""
+    return random.sample(deck, anzahl)
 
 
-def ist_flush(hand: list) -> bool:
-    farben = {karte[1] for karte in hand}
-    return len(farben) == 1
+def haeufigkeiten(hand: list[tuple[int, str]]) -> list[int]:
+    """Wie oft kommt jeder Wert vor? Beispiel Full House: [3, 2]."""
+    return sorted(Counter(wert for wert, _ in hand).values(), reverse=True)
 
 
-def ist_strasse(hand: list) -> bool:
-    werte = sorted([karte[0] for karte in hand])
-    if werte == [2, 3, 4, 5, 14]:    # Ass als 1
-        return True
-    return len(set(werte)) == 5 and werte[4] - werte[0] == 4
+def ist_paar(hand: list[tuple[int, str]]) -> bool:
+    return haeufigkeiten(hand) == [2, 1, 1, 1]
 
 
-def kombination(hand: list) -> str:
-    anzahl = gleiche_werte(hand)
+def ist_zwei_paare(hand: list[tuple[int, str]]) -> bool:
+    return haeufigkeiten(hand) == [2, 2, 1]
+
+
+def ist_drilling(hand: list[tuple[int, str]]) -> bool:
+    return haeufigkeiten(hand) == [3, 1, 1]
+
+
+def ist_full_house(hand: list[tuple[int, str]]) -> bool:
+    return haeufigkeiten(hand) == [3, 2]
+
+
+def ist_poker(hand: list[tuple[int, str]]) -> bool:
+    return haeufigkeiten(hand)[0] == 4
+
+
+def ist_flush(hand: list[tuple[int, str]]) -> bool:
+    return len({farbe for _, farbe in hand}) == 1
+
+
+def ist_strasse(hand: list[tuple[int, str]], ass: int) -> bool:
+    """Aufeinanderfolgende Werte. Das Ass darf auch unten stehen (A-2-3-4-5)."""
+    werte = sorted(wert for wert, _ in hand)
+    if len(set(werte)) != len(hand):
+        return False
+    normal = werte[-1] - werte[0] == len(hand) - 1
+    ass_unten = werte[-1] == ass and werte[:-1] == list(range(len(hand) - 1))
+    return normal or ass_unten
+
+
+def bewerte_hand(hand: list[tuple[int, str]], ass: int, namen: list[str]) -> str:
+    """Liefert den Namen der hoechsten Kombination.
+
+    `namen` kommt aus main() und ist von der schlechtesten (Index 0) bis zur
+    besten Kombination (Index 9) sortiert.
+    """
+    strasse = ist_strasse(hand, ass)
     flush = ist_flush(hand)
-    strasse = ist_strasse(hand)
-
-    if flush and strasse and min(k[0] for k in hand) == 10:
-        return "Royal Flush"
-    elif flush and strasse:
-        return "Straight Flush"
-    elif anzahl == [1, 4]:
-        return "Poker"
-    elif anzahl == [2, 3]:
-        return "Full House"
+    if strasse and flush:
+        # Royal Flush: Strasse endet beim Ass, aber nicht A-2-3-4-5
+        hoechste = max(wert for wert, _ in hand)
+        kleinste = min(wert for wert, _ in hand)
+        stufe = 9 if hoechste == ass and kleinste != 0 else 8
+    elif ist_poker(hand):
+        stufe = 7
+    elif ist_full_house(hand):
+        stufe = 6
     elif flush:
-        return "Flush"
+        stufe = 5
     elif strasse:
-        return "Strasse"
-    elif anzahl == [1, 1, 3]:
-        return "Drilling"
-    elif anzahl == [1, 2, 2]:
-        return "Zwei Paare"
-    elif anzahl == [1, 1, 1, 2]:
-        return "Paar"
+        stufe = 4
+    elif ist_drilling(hand):
+        stufe = 3
+    elif ist_zwei_paare(hand):
+        stufe = 2
+    elif ist_paar(hand):
+        stufe = 1
     else:
-        return "Hoechste Karte"
+        stufe = 0
+    return namen[stufe]
 
 
-# richtige Werte in Prozent (Wikipedia "Poker probability")
-RICHTIG = {"Royal Flush": 0.000154, "Straight Flush": 0.00139,
-           "Poker": 0.0240, "Full House": 0.1441, "Flush": 0.1965,
-           "Strasse": 0.3925, "Drilling": 2.1128, "Zwei Paare": 4.7539,
-           "Paar": 42.2569, "Hoechste Karte": 50.1177}
+def simuliere(spiele: int, deck: list[tuple[int, str]], hand_groesse: int,
+              ass: int, namen: list[str]) -> dict[str, int]:
+    """Spielt `spiele` Haende und zaehlt, wie oft jede Kombination vorkommt."""
+    zaehler = {name: 0 for name in namen}
+    for _ in range(spiele):
+        hand = ziehe_hand(deck, hand_groesse)
+        zaehler[bewerte_hand(hand, ass, namen)] += 1
+    return zaehler
 
-SPIELE = 100000
 
-hand = ziehe_karten()
-print("Beispielhand:", hand, "->", kombination(hand))
+def main() -> None:
+    # Alle Fixwerte stehen nur in main()
+    farben = ["Herz", "Karo", "Pik", "Kreuz"]
+    anzahl_werte = 13
+    ass = anzahl_werte - 1
+    hand_groesse = 5
+    toleranz = 0.5  # erlaubte Abweichung in Prozentpunkten
+    namen = ["Hoechste Karte", "Paar", "Zwei Paare", "Drilling", "Strasse",
+             "Flush", "Full House", "Poker", "Straight Flush", "Royal Flush"]
+    # Richtige Anteile in Prozent (Anzahl der Haende / 2.598.960 * 100)
+    richtig = [50.1177, 42.2569, 4.7539, 2.1128, 0.3925,
+               0.1965, 0.1441, 0.0240, 0.0014, 0.0002]
 
-zaehler = {name: 0 for name in RICHTIG}
-for i in range(SPIELE):
-    zaehler[kombination(ziehe_karten())] += 1
+    try:
+        spiele = int(input("Wie viele Spiele? "))
+        if spiele <= 0:
+            raise ValueError("Die Anzahl muss groesser als 0 sein.")
+    except ValueError as fehler:
+        print(f"Ungueltige Eingabe: {fehler}")
+        return
 
-for name in zaehler:
-    prozent = zaehler[name] / SPIELE * 100
-    print(f"{name:15} {zaehler[name]:6}  {prozent:8.4f} %"
-          f"   (richtig: {RICHTIG[name]} %)")
+    deck = erstelle_deck(farben, anzahl_werte)
+    zaehler = simuliere(spiele, deck, hand_groesse, ass, namen)
+
+    print(f"\n{'Kombination':<16}{'Anzahl':>8}{'gemessen':>10}{'richtig':>10}")
+    for name, soll in zip(namen, richtig):
+        ist = zaehler[name] / spiele * 100
+        # Ternaerer Operator mit Tupel: (Wert_wenn_False, Wert_wenn_True)[Bedingung]
+        bewertung = ("passt", "weicht ab")[abs(ist - soll) > toleranz]
+        print(f"{name:<16}{zaehler[name]:>8}{ist:>9.2f}%{soll:>9.2f}%  {bewertung}")
+
+
+if __name__ == "__main__":
+    main()
